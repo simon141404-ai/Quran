@@ -1,0 +1,7 @@
+{
+  "name": "Namaj Shikkha: Quran, Hadith",
+  "description": "Complete Bangla Quran learning & reading app with Arabic text, pronunciation, translation, tafsir, audio recitation, Namaj Shikkha, authentic Hadith, Duas, Tasbih, and Prayer times.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
