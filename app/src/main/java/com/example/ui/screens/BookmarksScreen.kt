@@ -5,11 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.AudioPlayState
 import com.example.data.local.BookmarkEntity
 import com.example.ui.components.shareIslamicContent
 import com.example.viewmodel.QuranAppViewModel
@@ -31,6 +32,7 @@ fun BookmarksScreen(
     onNavigateToSurah: (Int, Int) -> Unit
 ) {
     val bookmarks by viewModel.allBookmarks.collectAsState()
+    val playbackInfo by viewModel.playbackInfo.collectAsState()
     var selectedFilter by remember { mutableStateOf("সব") }
     var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
     var noteText by remember { mutableStateOf("") }
@@ -100,16 +102,28 @@ fun BookmarksScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(filteredList, key = { it.id }) { bookmark ->
+                    val isQuranAyah = bookmark.type == "QURAN_AYAH"
+                    val parts = if (isQuranAyah) bookmark.referenceId.split(":") else emptyList()
+                    val surahNum = if (parts.size == 2) parts[0].toIntOrNull() ?: 1 else 1
+                    val ayahNum = if (parts.size == 2) parts[1].toIntOrNull() ?: 1 else 1
+                    val isPlayingThisAyah = isQuranAyah && playbackInfo.surahNumber == surahNum && playbackInfo.ayahNumber == ayahNum &&
+                            (playbackInfo.playState is AudioPlayState.Playing || playbackInfo.playState is AudioPlayState.Buffering)
+
                     BookmarkItemCard(
                         bookmark = bookmark,
-                        onClick = {
-                            if (bookmark.type == "QURAN_AYAH") {
-                                val parts = bookmark.referenceId.split(":")
-                                if (parts.size == 2) {
-                                    val s = parts[0].toIntOrNull() ?: 1
-                                    val a = parts[1].toIntOrNull() ?: 1
-                                    onNavigateToSurah(s, a)
+                        isPlaying = isPlayingThisAyah,
+                        onPlayAudio = {
+                            if (isQuranAyah) {
+                                if (isPlayingThisAyah) {
+                                    viewModel.toggleAudio()
+                                } else {
+                                    viewModel.playAyahAudio(surahNum, ayahNum)
                                 }
+                            }
+                        },
+                        onClick = {
+                            if (isQuranAyah) {
+                                onNavigateToSurah(surahNum, ayahNum)
                             }
                         },
                         onDelete = { viewModel.removeBookmark(bookmark.id) },
@@ -166,18 +180,25 @@ fun BookmarksScreen(
 @Composable
 fun BookmarkItemCard(
     bookmark: BookmarkEntity,
+    isPlaying: Boolean,
+    onPlayAudio: () -> Unit,
     onClick: () -> Unit,
     onDelete: () -> Unit,
     onEditNote: () -> Unit,
     onShare: () -> Unit
 ) {
+    val isQuranAyah = bookmark.type == "QURAN_AYAH"
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .clickable { onClick() },
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isPlaying) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.surface
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -200,7 +221,18 @@ fun BookmarkItemCard(
                     )
                 }
 
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isQuranAyah) {
+                        IconButton(onClick = onPlayAudio, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.PauseCircle else Icons.Default.PlayCircle,
+                                contentDescription = "তিলাওয়াত শুনুন",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
                     IconButton(onClick = onEditNote, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Default.Edit,
@@ -249,6 +281,31 @@ fun BookmarkItemCard(
                 color = MaterialTheme.colorScheme.onSurface,
                 lineHeight = 20.sp
             )
+
+            if (isQuranAyah) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onClick() }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MenuBook,
+                        contentDescription = "কুরআন পাঠে যান",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "কুরআন পাঠে সম্পূর্ণ সূরা খুলুন",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
 
             if (bookmark.note.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))

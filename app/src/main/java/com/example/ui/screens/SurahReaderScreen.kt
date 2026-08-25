@@ -26,9 +26,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.AudioPlayState
+import com.example.audio.CurrentPlaybackInfo
 import com.example.data.PrayerTimesCalculator
 import com.example.data.QuranData
 import com.example.model.Ayah
@@ -70,8 +72,16 @@ fun SurahReaderScreen(
         if (initialAyahNumber > 1 && ayahs.isNotEmpty()) {
             val targetIndex = (initialAyahNumber - 1).coerceIn(0, ayahs.size - 1)
             scope.launch {
-                listState.animateScrollToItem(targetIndex + 1) // +1 for header
+                listState.animateScrollToItem(targetIndex + 1) // +1 for header card
             }
+        }
+    }
+
+    // Auto-scroll to currently playing Ayah
+    LaunchedEffect(playbackInfo.ayahNumber, playbackInfo.surahNumber) {
+        if (playbackInfo.surahNumber == surahNumber && playbackInfo.playState is AudioPlayState.Playing) {
+            val targetIndex = (playbackInfo.ayahNumber - 1).coerceIn(0, ayahs.size - 1)
+            listState.animateScrollToItem(targetIndex + 1)
         }
     }
 
@@ -86,7 +96,7 @@ fun SurahReaderScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${currentSurah.revelationPlace} • ${PrayerTimesCalculator.convertToBanglaDigits(currentSurah.totalAyahs.toString())} আয়াত",
+                            text = "${currentSurah.revelationPlace} • ${PrayerTimesCalculator.convertToBanglaDigits(currentSurah.totalAyahs.toString())} আয়াত • পারা ${PrayerTimesCalculator.convertToBanglaDigits(currentSurah.startJuz.toString())}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -121,6 +131,27 @@ fun SurahReaderScreen(
                     titleContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
+        },
+        bottomBar = {
+            // Persistent / Sticky Audio Player Bar on Surah Reading screen
+            if (playbackInfo.playState !is AudioPlayState.Idle) {
+                SurahAudioPlayerBar(
+                    playbackInfo = playbackInfo,
+                    onTogglePlay = { viewModel.toggleAudio() },
+                    onNextAyah = { viewModel.nextAudioAyah() },
+                    onPrevAyah = { viewModel.prevAudioAyah() },
+                    onToggleRepeat = {
+                        val nextMode = when (playbackInfo.repeatMode) {
+                            "NONE" -> "AYAH"
+                            "AYAH" -> "SURAH"
+                            else -> "NONE"
+                        }
+                        viewModel.audioPlayer.setRepeatMode(nextMode)
+                    },
+                    onOpenReciterSelection = { showReciterDialog = true },
+                    onStop = { viewModel.stopAudio() }
+                )
+            }
         }
     ) { paddingValues ->
         Box(
@@ -132,12 +163,18 @@ fun SurahReaderScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // 1. Surah Banner Header
                 item {
-                    SurahHeaderCard(surah = currentSurah)
+                    SurahHeaderCard(
+                        surah = currentSurah,
+                        isPlayingSurah = playbackInfo.surahNumber == currentSurah.number && (playbackInfo.playState is AudioPlayState.Playing || playbackInfo.playState is AudioPlayState.Buffering),
+                        onPlayFullSurah = {
+                            viewModel.playAyahAudio(currentSurah.number, 1)
+                        }
+                    )
                 }
 
                 // 2. Ayahs List
@@ -154,7 +191,11 @@ fun SurahReaderScreen(
                         isTafsirOpen = uiState.isTafsirOpenMap[ayah.ayahNumber] ?: false,
                         settings = uiState.settings,
                         onPlayClick = {
-                            viewModel.playAyahAudio(ayah.surahNumber, ayah.ayahNumber)
+                            if (isPlayingThisAyah) {
+                                viewModel.toggleAudio()
+                            } else {
+                                viewModel.playAyahAudio(ayah.surahNumber, ayah.ayahNumber)
+                            }
                         },
                         onBookmarkClick = {
                             viewModel.toggleBookmarkAyah(ayah, currentSurah.nameBangla)
@@ -217,7 +258,161 @@ fun SurahReaderScreen(
 }
 
 @Composable
-fun SurahHeaderCard(surah: Surah) {
+fun SurahAudioPlayerBar(
+    playbackInfo: CurrentPlaybackInfo,
+    onTogglePlay: () -> Unit,
+    onNextAyah: () -> Unit,
+    onPrevAyah: () -> Unit,
+    onToggleRepeat: () -> Unit,
+    onOpenReciterSelection: () -> Unit,
+    onStop: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shadowElevation = 12.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            // Track Info Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "🔊",
+                            fontSize = 16.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "${playbackInfo.surahNameBangla} (${playbackInfo.surahNameArabic})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "আয়াত ${PrayerTimesCalculator.convertToBanglaDigits(playbackInfo.ayahNumber.toString())} / ${PrayerTimesCalculator.convertToBanglaDigits(playbackInfo.totalAyahsInSurah.toString())} • ${QuranData.reciters.find { it.id == playbackInfo.reciterId }?.nameBangla ?: "ক্বারী"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                // Close / Stop button
+                IconButton(onClick = onStop, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "অডিও বন্ধ",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Playback Controls Row: Repeat, Prev, Play/Pause, Next, Reciter
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Repeat Mode Button
+                IconButton(onClick = onToggleRepeat) {
+                    when (playbackInfo.repeatMode) {
+                        "AYAH" -> Icon(
+                            imageVector = Icons.Default.RepeatOne,
+                            contentDescription = "একই আয়াত পুনরাবৃত্তি",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        "SURAH" -> Icon(
+                            imageVector = Icons.Default.Repeat,
+                            contentDescription = "সম্পূর্ণ সূরা পুনরাবৃত্তি",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Default.Repeat,
+                            contentDescription = "একটানা পাঠ",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        )
+                    }
+                }
+
+                // Previous Ayah
+                IconButton(onClick = onPrevAyah) {
+                    Icon(
+                        imageVector = Icons.Default.SkipPrevious,
+                        contentDescription = "পূর্ববর্তী আয়াত",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                // Play / Pause FAB
+                FilledIconButton(
+                    onClick = onTogglePlay,
+                    modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary)
+                ) {
+                    if (playbackInfo.playState is AudioPlayState.Buffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (playbackInfo.playState is AudioPlayState.Playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "প্লে/পজ",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+
+                // Next Ayah
+                IconButton(onClick = onNextAyah) {
+                    Icon(
+                        imageVector = Icons.Default.SkipNext,
+                        contentDescription = "পরবর্তী আয়াত",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                // Reciter Selection Button
+                IconButton(onClick = onOpenReciterSelection) {
+                    Icon(
+                        imageVector = Icons.Default.RecordVoiceOver,
+                        contentDescription = "ক্বারী পরিবর্তন",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SurahHeaderCard(
+    surah: Surah,
+    isPlayingSurah: Boolean = false,
+    onPlayFullSurah: () -> Unit = {}
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -291,6 +486,27 @@ fun SurahHeaderCard(surah: Surah) {
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Play entire surah button
+                Button(
+                    onClick = onPlayFullSurah,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = IslamicGold, contentColor = PolishEmeraldDark)
+                ) {
+                    Icon(
+                        imageVector = if (isPlayingSurah) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "তিলাওয়াত শুনুন",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isPlayingSurah) "তিলাওয়াত চলছে" else "সম্পূর্ণ সূরা তিলাওয়াত",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
                 }
 
                 if (surah.number != 9 && surah.number != 1) {
@@ -371,8 +587,8 @@ fun AyahCard(
                         Icon(
                             imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                             contentDescription = "বুকমার্ক",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 

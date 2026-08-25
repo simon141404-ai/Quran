@@ -53,7 +53,7 @@ fun AppNavigation(
         Screen.Home,
         Screen.Quran,
         Screen.Namaz,
-        Screen.Hadith,
+        Screen.Bookmarks,
         Screen.More
     )
 
@@ -68,6 +68,7 @@ fun AppNavigation(
                         Screen.Quran.route -> "পবিত্র কুরআন মাজীদ"
                         Screen.Namaz.route -> "সহজ নামাজ শিক্ষা"
                         Screen.Hadith.route -> "সহীহ হাদিস সম্ভার"
+                        Screen.Bookmarks.route -> "সংরক্ষিত বুকমার্ক ও আয়াত"
                         Screen.More.route -> "অন্যান্য ইসলামিক সেবা"
                         else -> "আল-কুরআন"
                     },
